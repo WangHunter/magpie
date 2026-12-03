@@ -18,11 +18,12 @@ var keptList struct {
 	limit int
 	at    time.Time
 	out   []Session
-	// the answers the listing got from the prices, Codex's names and
-	// Claude Desktop's, asked again before it is given out
+	// the answers the listing got from the prices, Codex's names, Claude
+	// Desktop's and T3 Code's, asked again before it is given out
 	prices  map[string]*catalog.Price
 	titles  titleAnswers
 	desktop map[string]string
+	t3code  map[string]string
 	// the command an agy row resumes with (AgyStart), when one is listed:
 	// it changes when agy is wired to magpie's gateway or let go of
 	agy      bool
@@ -43,7 +44,7 @@ var listKeptFor = time.Minute
 func keptListing(files []file, limit int, price func(string) *catalog.Price, titles func(string) string) ([]Session, bool) {
 	k := &keptList
 	if k.out == nil || k.gen != cacheGeneration || k.limit != limit || time.Since(k.at) >= listKeptFor ||
-		!keptStill(k.files, files, k.prices, &k.titles, k.desktop, price, titles) || k.agy && agyStart() != k.agyStart {
+		!keptStill(k.files, files, k.prices, &k.titles, k.desktop, k.t3code, price, titles) || k.agy && agyStart() != k.agyStart {
 		forgetKeptList()
 		return nil, false
 	}
@@ -59,7 +60,7 @@ func keepListing(files []file, limit int, price func(string) *catalog.Price, tit
 	for i, f := range files {
 		k.files[i] = keptFileOf(f)
 	}
-	k.prices, k.titles, k.desktop = map[string]*catalog.Price{}, titleAnswers{}, map[string]string{}
+	k.prices, k.titles, k.desktop, k.t3code = map[string]*catalog.Price{}, titleAnswers{}, map[string]string{}, map[string]string{}
 	return func(model string) *catalog.Price {
 			p := price(model)
 			k.prices[model] = p
@@ -72,18 +73,29 @@ func keepListing(files []file, limit int, price func(string) *catalog.Price, tit
 }
 
 // keepList keeps out, the listing keepListing was started for, with the
-// Claude Desktop names its sessions got.
+// Claude Desktop and T3 Code names its sessions got.
 func keepList(out []Session) {
-	var ids []string
+	var ids, t3IDs []string
 	for _, s := range out {
-		if s.Agent == "claude-desktop" && s.WSL == "" {
+		if s.WSL != "" {
+			continue
+		}
+		if s.Agent == "claude-desktop" {
 			ids = append(ids, s.ID)
+		} else if isT3CodeOverlayAgent(s.Agent) {
+			t3IDs = append(t3IDs, s.ID)
 		}
 	}
 	if len(ids) > 0 {
 		names := DesktopTitles(ids)
 		for _, id := range ids {
 			keptList.desktop[id] = names[id]
+		}
+	}
+	if len(t3IDs) > 0 {
+		names := T3CodeTitles(t3IDs)
+		for _, id := range t3IDs {
+			keptList.t3code[id] = names[id]
 		}
 	}
 	keptList.agy, keptList.agyStart = false, ""
@@ -104,5 +116,5 @@ func agyStart() string {
 
 func forgetKeptList() {
 	keptList.files, keptList.out = nil, nil
-	keptList.prices, keptList.titles, keptList.desktop = nil, titleAnswers{}, nil
+	keptList.prices, keptList.titles, keptList.desktop, keptList.t3code = nil, titleAnswers{}, nil, nil
 }

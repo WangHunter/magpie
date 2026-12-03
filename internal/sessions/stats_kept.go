@@ -25,11 +25,12 @@ var keptStats struct {
 	// native is every listed session's agent|id, nil when no read asked
 	// for it; shared, so read only
 	native map[string]bool
-	// the answers the reads got from the prices, Codex's names and Claude
-	// Desktop's, asked again before the ranges are given out
+	// the answers the reads got from the prices, Codex's names, Claude
+	// Desktop's and T3 Code's, asked again before the ranges are given out
 	prices  map[string]*catalog.Price
 	titles  titleAnswers
 	desktop map[string]string
+	t3code  map[string]string
 }
 
 // titleAnswers are the answers a titles func gave, to be asked again
@@ -95,22 +96,22 @@ func keptFileOf(f file) keptFile {
 func keptFor(files []file, today time.Time, names string, price func(string) *catalog.Price, titles func(string) string) bool {
 	k := &keptStats
 	same := k.ranges != nil && k.gen == cacheGeneration && k.today.Equal(today) && k.names == names &&
-		keptStill(k.files, files, k.prices, &k.titles, k.desktop, price, titles)
+		keptStill(k.files, files, k.prices, &k.titles, k.desktop, k.t3code, price, titles)
 	if !same {
 		forgetKeptStats()
 		k.files, k.today, k.gen, k.names = make([]keptFile, len(files)), today, cacheGeneration, names
 		for i, f := range files {
 			k.files[i] = keptFileOf(f)
 		}
-		k.ranges, k.prices, k.titles, k.desktop = map[int]Stats{}, map[string]*catalog.Price{}, titleAnswers{}, map[string]string{}
+		k.ranges, k.prices, k.titles, k.desktop, k.t3code = map[int]Stats{}, map[string]*catalog.Price{}, titleAnswers{}, map[string]string{}, map[string]string{}
 	}
 	return same
 }
 
 // keptStill reports whether kept was taken of files as they are now, and
-// prices, titles and desktop, the answers what was made from them got, are
-// still what price, titles and Claude Desktop's names answer.
-func keptStill(kept []keptFile, files []file, prices map[string]*catalog.Price, names *titleAnswers, desktop map[string]string,
+// prices, titles, desktop and t3code, the answers what was made from them got,
+// are still what price, titles, Claude Desktop's and T3 Code's names answer.
+func keptStill(kept []keptFile, files []file, prices map[string]*catalog.Price, names *titleAnswers, desktop, t3code map[string]string,
 	price func(string) *catalog.Price, titles func(string) string) bool {
 	if len(kept) != len(files) {
 		return false
@@ -128,14 +129,18 @@ func keptStill(kept []keptFile, files []file, prices map[string]*catalog.Price, 
 	if !names.still(titles) {
 		return false
 	}
-	if len(desktop) > 0 {
-		ids := make([]string, 0, len(desktop))
-		for id := range desktop {
-			ids = append(ids, id)
-		}
-		return reflect.DeepEqual(DesktopTitles(ids), desktopKnown(desktop))
+	return sameOverlayTitles(desktop, DesktopTitles) && sameOverlayTitles(t3code, T3CodeTitles)
+}
+
+func sameOverlayTitles(saved map[string]string, read func([]string) map[string]string) bool {
+	if len(saved) == 0 {
+		return true
 	}
-	return true
+	ids := make([]string, 0, len(saved))
+	for id := range saved {
+		ids = append(ids, id)
+	}
+	return reflect.DeepEqual(read(ids), desktopKnown(saved))
 }
 
 // keptRanges is how many ranges are kept: the page asks for three, and a
@@ -186,26 +191,33 @@ func keptTitle(titles func(string) string) func(string) string {
 	}
 }
 
-// keepDesktop notes the Claude Desktop names a range's sessions got.
+// keepDesktop notes the Claude Desktop and T3 Code names a range's sessions got.
 func keepDesktop(st Stats) {
-	var ids []string
+	var ids, t3IDs []string
 	for _, s := range st.Sessions {
 		if s.Agent == "claude-desktop" {
 			ids = append(ids, s.ID)
+		} else if isT3CodeOverlayAgent(s.Agent) {
+			t3IDs = append(t3IDs, s.ID)
 		}
 	}
-	if len(ids) == 0 {
-		return
+	if len(ids) > 0 {
+		names := DesktopTitles(ids)
+		for _, id := range ids {
+			keptStats.desktop[id] = names[id]
+		}
 	}
-	names := DesktopTitles(ids)
-	for _, id := range ids {
-		keptStats.desktop[id] = names[id]
+	if len(t3IDs) > 0 {
+		names := T3CodeTitles(t3IDs)
+		for _, id := range t3IDs {
+			keptStats.t3code[id] = names[id]
+		}
 	}
 }
 
 func forgetKeptStats() {
 	keptStats.files, keptStats.ranges, keptStats.native = nil, nil, nil
-	keptStats.prices, keptStats.titles, keptStats.desktop = nil, titleAnswers{}, nil
+	keptStats.prices, keptStats.titles, keptStats.desktop, keptStats.t3code = nil, titleAnswers{}, nil, nil
 }
 
 // ForgetKeptRanges lets go of the ranges' Stats kept for the next read,

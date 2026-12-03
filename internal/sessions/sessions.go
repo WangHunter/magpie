@@ -2124,6 +2124,7 @@ func Reset() {
 	wslReset()
 	forgetHermesPrints()
 	forgetAgySummaries()
+	resetT3CodeTitles()
 	forgetBehind()
 	mu.Lock()
 	defer mu.Unlock()
@@ -2187,6 +2188,7 @@ func listing(limit, made int) ([]Session, int, bool) {
 	// after it has nothing left to do
 	refresh(files, files)
 	price, titles := pricer(), codexTitleOf()
+	t3Titles := t3CodeTitleOf()
 	if out, ok := keptListing(files, limit, price, titles); ok {
 		if keptList.made == made {
 			return nil, made, true
@@ -2226,7 +2228,7 @@ func listing(limit, made int) ([]Session, int, bool) {
 		if copies[k] != "" {
 			continue
 		}
-		if s, ok := assemble(groups[k], price, titles); ok {
+		if s, ok := assembleWith(groups[k], price, titles, t3Titles); ok {
 			s.Copies = copyIDs[k]
 			setBranch(&s, branches[k], groups)
 			setSessionCodexIdentity(&s, identities)
@@ -2288,7 +2290,11 @@ func subIDs(fs []file, id string) []string {
 
 // assemble puts a session together from its files' parses.
 func assemble(fs []file, price func(string) *catalog.Price, codexTitle func(string) string) (Session, bool) {
-	s, ok := assembleListed(fs, price, codexTitle)
+	return assembleWith(fs, price, codexTitle, t3CodeTitleOf())
+}
+
+func assembleWith(fs []file, price func(string) *catalog.Price, codexTitle, t3Title func(string) string) (Session, bool) {
+	s, ok := assembleListedWith(fs, price, codexTitle, t3Title)
 	if !ok {
 		return s, false
 	}
@@ -2308,6 +2314,10 @@ func assemble(fs []file, price func(string) *catalog.Price, codexTitle func(stri
 // poll, and building every session's subagents there read each Claude Code
 // subagent's file again (3.5 GB of a live magpie's 6.3 GB of scans).
 func assembleListed(fs []file, price func(string) *catalog.Price, codexTitle func(string) string) (Session, bool) {
+	return assembleListedWith(fs, price, codexTitle, t3CodeTitleOf())
+}
+
+func assembleListedWith(fs []file, price func(string) *catalog.Price, codexTitle, t3Title func(string) string) (Session, bool) {
 	sortSessionFiles(fs)
 	s := Session{Agent: fs[0].agent, Path: fs[0].path, Models: []Model{}, WSL: fs[0].m().wsl}
 	for _, f := range fs {
@@ -2381,6 +2391,11 @@ func assembleListed(fs []file, price func(string) *catalog.Price, codexTitle fun
 	}
 	if s.Agent == "claude-desktop" && s.WSL == "" {
 		custom = cmp.Or(DesktopTitles([]string{s.ID})[s.ID], custom)
+	}
+	if t3Title != nil && s.WSL == "" && isT3CodeOverlayAgent(s.Agent) {
+		if t3 := t3Title(s.ID); t3 != "" {
+			custom = t3
+		}
 	}
 	s.Title = cmp.Or(custom, named, s.Title, first)
 	// in the models' order: summed in the map's, the cost came out a last
@@ -3308,7 +3323,7 @@ func Titles(keys []string) map[string]string {
 	// alias maps the key a file is grouped under back to the key asked for:
 	// ZCode's request id, without the prefix its database gives it.
 	alias := map[string]string{}
-	var desktopIDs, piDesktopIDs []string
+	var desktopIDs, piDesktopIDs, t3CodeIDs []string
 	for _, k := range keys {
 		want[k] = true
 		if agent, id, ok := strings.Cut(k, ":"); ok && agent == "zcode" && !strings.HasPrefix(id, "sess_") {
@@ -3326,6 +3341,9 @@ func Titles(keys []string) map[string]string {
 		if agent, id, ok := strings.Cut(k, ":"); ok && isPIDesktop(agent) {
 			piDesktopIDs = append(piDesktopIDs, id)
 		}
+		if agent, id, ok := strings.Cut(k, ":"); ok && isT3CodeGatewayAgent(agent) {
+			t3CodeIDs = append(t3CodeIDs, id)
+		}
 	}
 	for id, name := range DesktopTitles(desktopIDs) {
 		out["claude-desktop:"+id] = name
@@ -3334,6 +3352,16 @@ func Titles(keys []string) map[string]string {
 		names := PIDesktopTitles(piDesktopIDs)
 		for _, k := range keys {
 			if agent, id, ok := strings.Cut(k, ":"); ok && isPIDesktop(agent) {
+				if name := names[id]; name != "" {
+					out[k] = name
+				}
+			}
+		}
+	}
+	if len(t3CodeIDs) > 0 {
+		names := T3CodeTitles(t3CodeIDs)
+		for _, k := range keys {
+			if agent, id, ok := strings.Cut(k, ":"); ok && isT3CodeGatewayAgent(agent) {
 				if name := names[id]; name != "" {
 					out[k] = name
 				}
@@ -3392,8 +3420,9 @@ func Titles(keys []string) map[string]string {
 	taskTitles := codexSubagentTaskTitles(titleFiles)
 	identities := codexIdentitySnapshot(fs)
 	price, titles := pricer(), codexTitleOf()
+	t3Titles := t3CodeTitleOf()
 	for k, g := range groups {
-		if s, ok := assembleListed(g, price, titles); ok {
+		if s, ok := assembleListedWith(g, price, titles, t3Titles); ok {
 			setSessionCodexIdentity(&s, identities)
 			setSessionCodexTaskTitle(&s, taskTitles)
 			if s.Title == "" {

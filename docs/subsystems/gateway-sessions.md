@@ -393,6 +393,20 @@ and the CLI database's title is a guess or the default. `zcodeTaskOf`
 counts toward the file's time so a rename is read again. Verification:
 `TestZCodeTitleIsTheAppsTaskName`.
 
+T3 Code threads (`T3CodeTitles`, `t3CodeTitleOf` in
+[`t3code_titles.go`](../../internal/sessions/t3code_titles.go), #8070) keep
+their current titles in T3 Code's local stores (`statev2.sqlite`'s
+`orchestration_v2_projection_threads` / `orchestration_v2_projection_provider_threads`
+and `provider_session_runtime`, and v1 `state.sqlite`'s
+`projection_threads` / `projection_thread_sessions` under `$T3CODE_HOME`
+or `~/.t3`'s `userdata` and `dev`), opened untouched via `OpenUntouched`
+and re-read only when the database or its `-wal` changes. Unambiguous,
+non-deleted T3 Code titles are preferred over gateway first-prompt titles
+and Codex's `session_index.jsonl` for both `t3code` gateway rows and
+linked local `codex` / `claude` / `agy` sessions across Sessions, Routing
+and Context, while keeping existing fallbacks for remote or unmatched IDs.
+Verification: `TestT3CodeTitlesNameSessions`, `TestT3CodeTitlesOnPages`.
+
 Routing's stage names the session an account is serving (connor_yang on
 Discord): a row answering, or that answered, the request shown adds that
 request's session title after its status, on one line cut short with the

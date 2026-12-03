@@ -679,6 +679,9 @@ func contextOfRecsFor(routes []ctxRec, days int, only string) ctxJSON {
 	}
 	if len(codexIDs) > 0 {
 		titles := sessions.CodexTitles(codexIDs)
+		for id, name := range sessions.T3CodeTitles(codexIDs) {
+			titles[id] = name
+		}
 		for i := range out.Sessions {
 			if out.Sessions[i].Agent == "codex" {
 				out.Sessions[i].Title = titles[out.Sessions[i].Key]

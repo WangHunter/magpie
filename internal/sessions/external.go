@@ -140,15 +140,18 @@ func externalSession(e ExternalSession, names map[string]string) Session {
 
 // desktopExternalTitles are the names an app saved for its sessions among
 // external, by Agent|ID: Claude Desktop's (DesktopTitles), PI-Desktop's
-// (PIDesktopTitles, #1967). They come before the gateway's recorded first
-// prompt.
+// (PIDesktopTitles, #1967) and T3 Code's (T3CodeTitles, #8070). They come
+// before the gateway's recorded first prompt.
 func desktopExternalTitles(external []ExternalSession) map[string]string {
-	var ids, pi []string
+	var ids, pi, t3 []string
 	for _, e := range external {
-		if e.Agent == "claude-desktop" {
+		switch {
+		case e.Agent == "claude-desktop":
 			ids = append(ids, e.ID)
-		} else if isPIDesktop(e.Agent) {
+		case isPIDesktop(e.Agent):
 			pi = append(pi, e.ID)
+		case isT3CodeGatewayAgent(e.Agent):
+			t3 = append(t3, e.ID)
 		}
 	}
 	out := map[string]string{}
@@ -163,7 +166,23 @@ func desktopExternalTitles(external []ExternalSession) map[string]string {
 			}
 		}
 	}
+	if len(t3) > 0 {
+		names := T3CodeTitles(t3)
+		for _, e := range external {
+			if name := names[e.ID]; name != "" && isT3CodeGatewayAgent(e.Agent) {
+				out[e.Agent+"|"+e.ID] = name
+			}
+		}
+	}
 	return out
+}
+
+func isT3CodeGatewayAgent(agent string) bool {
+	return agent == "t3code" || isT3CodeOverlayAgent(agent)
+}
+
+func isT3CodeOverlayAgent(agent string) bool {
+	return agent == "codex" || agent == "claude" || agent == "agy"
 }
 
 // MergeExternalStats appends external daily usage and session summaries to a

@@ -479,12 +479,16 @@ func withGatewayTitles(out map[string]string, keys []string) map[string]string {
 	return out
 }
 
-// codexReadableTitles is each Codex thread's name from Codex's index, else
-// the title its own files give (its first prompt, as the Sessions page
-// heads it), else the first words recorded through the gateway: a thread
-// never named was headed by its folder and id alone.
+// codexReadableTitles is each Codex thread's T3 Code thread title when
+// locally matched (#8070), else its name from Codex's index, else the
+// title its own files give (its first prompt, as the Sessions page heads
+// it), else the first words recorded through the gateway: a thread never
+// named was headed by its folder and id alone.
 func codexReadableTitles(ids []string) map[string]string {
 	out := sessions.CodexTitles(ids)
+	for id, name := range sessions.T3CodeTitles(ids) {
+		out[id] = name
+	}
 	var keys []string
 	for _, id := range ids {
 		if id != "" && out[id] == "" {
@@ -529,7 +533,11 @@ func traceRoutes(mux *http.ServeMux) {
 			return
 		}
 		if !in.Groups {
-			writeJSON(rw, sessions.CodexTitles(in.IDs))
+			out := sessions.CodexTitles(in.IDs)
+			for id, name := range sessions.T3CodeTitles(in.IDs) {
+				out[id] = name
+			}
+			writeJSON(rw, out)
 			return
 		}
 		var rows []gateway.Route

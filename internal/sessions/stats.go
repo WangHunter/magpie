@@ -268,6 +268,7 @@ func statsKept(ranges []int, now time.Time, wantNative bool, alias func(string) 
 	// finds them read rather than starting another run
 	refresh(files, files)
 	price, titles := pricer(), codexTitleOf()
+	t3Titles := t3CodeTitleOf()
 	if alias == nil {
 		names = "\x00none"
 	}
@@ -296,7 +297,7 @@ func statsKept(ranges []int, now time.Time, wantNative bool, alias func(string) 
 		native := make(map[string]bool, len(groups))
 		for key, fs := range groups {
 			// as List: a session nothing was said in is not listed
-			if s, ok := assembleListed(fs, price, titles); ok {
+			if s, ok := assembleListedWith(fs, price, titles, t3Titles); ok {
 				for _, k := range GatewayKeys(s) {
 					native[k] = true
 				}
@@ -321,7 +322,7 @@ func statsKept(ranges []int, now time.Time, wantNative bool, alias func(string) 
 		}
 	}
 	for _, i := range todo {
-		st := statsOfRange(ranges[i], today, files, copies, copied, folder, listed, identities, taskTitles, price, titles)
+		st := statsOfRange(ranges[i], today, files, copies, copied, folder, listed, identities, taskTitles, price, titles, t3Titles)
 		keepDesktop(st)
 		if alias != nil {
 			aliasOwned(&st, alias)
@@ -352,7 +353,7 @@ func appsOf(files []file) map[string]string {
 // assemble the range's own.
 func statsOfRange(days int, today time.Time, files []file, copies map[string]string, copied map[string]*state,
 	folder map[string]string, listed map[string]Session, identities map[string]CodexIdentity, taskTitles map[codexTaskTitle]string,
-	price func(string) *catalog.Price, titles func(string) string) Stats {
+	price func(string) *catalog.Price, titles, t3Titles func(string) string) Stats {
 	var since time.Time
 	from := ""
 	if days > 0 {
@@ -588,7 +589,7 @@ func statsOfRange(days int, today time.Time, files []file, copies map[string]str
 		if listed != nil {
 			s, ok = listed[key]
 		} else {
-			s, ok = assembleListed(groups[key], price, titles)
+			s, ok = assembleListedWith(groups[key], price, titles, t3Titles)
 		}
 		if !ok {
 			continue
