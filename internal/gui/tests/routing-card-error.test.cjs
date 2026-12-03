@@ -33,7 +33,7 @@ const cards = [
   { provider: "antigravity-bridge", name: "antigravity-bridge", kind: "subscription", user: "minhaco", windows: [], error: why },
 ];
 
-function serve(lang, asks) {
+function serve(lang, asks, { trace = route, quotas = cards } = {}) {
   const state = { agents: [{ id: "claude", name: "Claude Code", path: "/test/claude", fields: [] }], profiles: [], settings: { lang, theme: "light", quotaLeft: false } };
   return async (r) => {
     const url = new URL(r.request().url());
@@ -43,9 +43,9 @@ function serve(lang, asks) {
     if (url.pathname === "/api/state") return json(state);
     if (url.pathname === "/api/gateway/trace") {
       if (url.searchParams.get("wait")) return new Promise(() => {}); // nothing more comes
-      return json({ mine: true, now: new Date().toISOString(), seq: 7, totals: { requests: 1, rerouted: 0, errors: 0 }, routes: [route] });
+      return json({ mine: true, now: new Date().toISOString(), seq: 7, totals: { requests: 1, rerouted: 0, errors: 0 }, routes: [trace] });
     }
-    if (url.pathname === "/api/usage/quotas") { asks.push(url.search); return json(cards); }
+    if (url.pathname === "/api/usage/quotas") { asks.push(url.search); return json(quotas); }
     if (url.pathname === "/api/usage/quotas/history") return json([]);
     if (url.pathname === "/api/gateway/history") return json({ cut: false, days: [], routes: [] });
     if (url.pathname === "/api/groups") return json({ models: [], groups: [], pools: [] });
@@ -66,6 +66,23 @@ const words = {
   de: ["Kontingent nicht verfügbar — für den Grund darüberfahren", "Rest noch unbekannt"],
 };
 
+const manual = {
+  en: ["Refresh the allowance on Usage", "As of", "current allowance is unknown"],
+  zh: ["请在用量页刷新额度", "截至", "其当前额度未知"],
+  "zh-TW": ["請在用量頁重新整理額度", "截至", "其目前額度未知"],
+  ja: ["使用状況ページで利用枠を更新", "時点", "現在の利用枠は不明です"],
+  de: ["Kontingent unter Nutzung aktualisieren", "Stand", "das aktuelle Kontingent ist unbekannt"],
+};
+
+const agy = { id: "agy-cli", provider: "agy-cli", name: "Antigravity", who: "active@example.com", kind: "account", agent: "agy-cli", model: "gemini-3.8-flash", known: false };
+const saved = { ...agy, id: "agy-cli@cached", who: "cached@example.com" };
+const notAsked = "not read yet: magpie reads allowances only when you ask (for agy, of the account it is on: refresh it)";
+const agyCards = [
+  { provider: "agy-cli", name: agy.name, user: agy.who, error: notAsked },
+  { provider: "agy-cli", name: agy.name, user: saved.who, readWhenAsked: true, asOf: iso(now - 86400e3),
+    windows: [{ name: "Gemini · 5 hours", used: 25, resetsAt: iso(now - 3600e3) }] },
+];
+
 for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium", "webkit"])) {
   test(`${engine}: a plugin account whose usage read failed says why, not unknown`, async (t) => {
     const browser = await (engine === "webkit" ? webkit.launch() : chromium.launch({ channel: "chromium" }));
@@ -80,7 +97,7 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
             page.setDefaultNavigationTimeout(60000);
             const errors = [], asks = [];
             page.on("pageerror", (e) => errors.push(e.message));
-            await page.route("**/*", serve(lang, asks));
+            await page.route("**/*", serve(lang, asks, { quotas: [...cards, ...agyCards] }));
             await page.goto("http://magpie.test/?view=routing");
             const [bad, unknown] = words[lang];
             // the accounts list: the failed read says so, its reason on hover
@@ -96,13 +113,50 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
             const none = page.locator(".rt-act", { hasText: "nocard" }).first();
             assert.ok(!(await none.textContent()).includes(bad), "no card is not a failed read");
             if (unknown) assert.ok((await none.textContent()).includes(unknown), "no card stays unknown");
+            assert.equal(await page.locator(".rt-act", { hasText: agy.who }).count(), 0);
             // the stage: the row says it too, the reason in its tooltip
             const row = page.locator(".rt-stage li", { hasText: "minhaco" }).first();
-            await row.waitFor();
-            assert.ok((await row.textContent()).includes(bad), "stage: " + (await row.textContent()));
+            await row.getByText(bad).waitFor();
             assert.ok((await row.getAttribute("title")).split("\n").includes(why));
             const over = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
             assert.ok(over <= 1, `${lang} at ${width}: ${over}px past`);
+            assert.deepEqual(errors, []);
+          } finally {
+            await ctx.close();
+          }
+        });
+      }
+    }
+  });
+  test(`${engine}: Routing explains manual Antigravity reads and dates saved windows`, async (t) => {
+    const browser = await (engine === "webkit" ? webkit.launch() : chromium.launch({ channel: "chromium" }));
+    t.after(() => browser.close());
+    for (const [lang, [refresh, date, expired]] of Object.entries(manual)) {
+      for (const width of [1100, 420]) {
+        await t.test(`${lang} at ${width}px`, async () => {
+          const ctx = await browser.newContext({ viewport: { width, height: 760 }, reducedMotion: "reduce" });
+          try {
+            const page = await ctx.newPage();
+            page.setDefaultTimeout(5000);
+            const asks = [], errors = [];
+            page.on("pageerror", (e) => errors.push(e.message));
+            await page.route("**/*", serve(lang, asks, {
+              trace: { ...route, order: [agy, saved], tries: [] },
+              quotas: agyCards,
+            }));
+            await page.goto("http://magpie.test/?view=routing");
+            const active = page.locator(".rt-act", { hasText: agy.who });
+            await active.getByText(refresh).waitFor();
+            assert.equal(await active.locator(".wq").count(), 0);
+            const stage = page.locator(".rt-stage li", { hasText: agy.who }).first();
+            await stage.getByText(refresh).waitFor();
+            const cached = page.locator(".rt-act", { hasText: saved.who });
+            const reading = cached.locator(".st").filter({ hasText: date }).filter({ hasText: expired });
+            await reading.waitFor();
+            assert.match(await cached.locator(".wq .v").textContent(), /25%/);
+            assert.ok((await page.locator(".rt-stage li", { hasText: saved.who }).first().getAttribute("title")).includes(expired));
+            assert.ok(asks.length && asks.every((query) => !query.includes("asked=")));
+            assert.ok(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth <= 1));
             assert.deepEqual(errors, []);
           } finally {
             await ctx.close();

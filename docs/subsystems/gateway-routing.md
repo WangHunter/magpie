@@ -864,6 +864,12 @@ rule. This changes the trace, not the candidates' routing order.
   `TestUnroutedMaskingNotCutOff`, `TestUnroutedSlotWaitNotCutOff`,
   `TestUnroutedMostLeavesOutMasking`, `TestMaskingModelWaitNotCutOffAtMost`.
 
+The live Routing page's Accounts and keys list is drawn from request
+tallies and candidates. Quota cards describe those accounts without adding
+providers to the list. An Antigravity CLI account awaiting its first manual
+read points to the Usage page. A saved allowance shows when it was read
+and flags any expired window, using the same date and expiry text as Usage.
+
 ## A route group held to chosen accounts
 
 A routing group may be held to some accounts of a provider (`Group.Accounts`,

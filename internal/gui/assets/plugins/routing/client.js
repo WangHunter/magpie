@@ -3559,6 +3559,8 @@ function routingPage(part) {
       // rest with it (#1960)
       const r = src().get(row.rid) || pinned || cur, { answered, rests, gave, went } = findings(r);
       const w = row.w, rest = rests.get(w.id) || rests.get(w.id + "\u0000" + (w.model || "")), resting = rest && at(rest.until) > n;
+      const windows = day ? [] : winParts(w), readError = day ? "" : cardError(w);
+      const reading = windows[0]?.q;
       // v: w as its bar says it, the plan's window (planSeat); f: the
       // window its words say, v but where routing held it back by its own
       const v = planSeat(w);
@@ -3614,7 +3616,7 @@ function routingPage(part) {
           : b === "expires" && soon ? quota(f, "{n} used · renews in {d} · one whose credits expire sooner goes first", "{n} left · renews in {d} · one whose credits expire sooner goes first", { d: dur(soon - n) })
           : b === "sooner" ? quota(f, "{n} used · one renewing sooner goes first", "{n} left · one renewing sooner goes first")
           : soon ? quota(f, "{n} used · renews in {d}", "{n} left · renews in {d}", { d: dur(soon - n) }) : quota(f, "{n} used", "{n} left");
-      } else if (w.kind === "account") s = (!day && winsOf(w)[0]) || (!day && cardError(w) ? t("Allowance unavailable — hover for why") : t("what's left not known yet"));
+      } else if (w.kind === "account") s = windows[0]?.text || accountCardStatus(readError);
       else if (w.routing === "usage") s = t("{n} tokens lately", { n: tokens(w.tokens || 0) });
       else if (w.aside) s = t("{api} only · after the others", { api: API[w.speaks] || w.speaks || t("any API") });
       else if (w.speaks) s = t("{api} only", { api: API[w.speaks] || w.speaks });
@@ -3641,7 +3643,7 @@ function routingPage(part) {
       // (#1835): the row says the fullest one while idle and what it is
       // doing while it answers, and a second line on every seat would
       // crowd the stage. Live only, as the list's are (winsOf).
-      const tip = [w.id, ...(day ? [] : [...winsOf(w), cardError(w)].filter(Boolean))].join("\n");
+      const tip = [w.id, ...windows.map((p) => p.text), readError, reading?.readWhenAsked && reading.asOf && asOfText(reading)].filter(Boolean).join("\n");
       if (row.li.title !== tip) row.li.title = tip;
       // every window the account has, each with what it has left (or used,
       // as the Usage page's setting says) and when it starts again, in the
@@ -3649,7 +3651,7 @@ function routingPage(part) {
       // what they read the Usage page for). The one the row's status already
       // says is not told twice; a wallet's balance is its status; an account
       // not read says so there, not here. Live only, as winsOf.
-      const wp = day || w.balance != null ? [] : winParts(w).slice(s === winsOf(w)[0] ? 1 : 0);
+      const wp = w.balance != null ? [] : windows.slice(s === windows[0]?.text ? 1 : 0);
       const sig = wp.map((p) => p.k + "\u0000" + p.v + "\u0000" + p.r).join("\u0001");
       if (row.wn.dataset.sig !== sig) {
         row.wn.dataset.sig = sig;
@@ -5446,6 +5448,10 @@ function routingPage(part) {
     const q = cardFor(w);
     return q && !cardOf(w) && q.error ? String(q.error) : "";
   }
+  function accountCardStatus(error) {
+    if (error.startsWith("not read yet: magpie reads allowances only when you ask (for agy,")) return t("Refresh the allowance on Usage");
+    return t(error ? "Allowance unavailable — hover for why" : "what's left not known yet");
+  }
   function keyBalanceCard(entry, byProvider) {
     if (entry.kind !== "key" && entry.kind !== "provider") return null;
     const cards = byProvider.get(entry.provider);
@@ -5814,7 +5820,11 @@ function routingPage(part) {
       else if (w.unlisted) { st = unlistedWord(w); cls = "left"; }
       else if (w.noURL) st = noURLWord(w);
       // its windows each, below, say what the one figure would
-      else if (grid) { st = ""; if (w.known) asOf = t("as of {time}", { time: clock(a.at) }); }
+      else if (grid) {
+        const reading = grid[0].q;
+        st = reading.readWhenAsked && reading.asOf ? asOfText(reading, true) : "";
+        if (w.known) asOf = t("as of {time}", { time: clock(a.at) });
+      }
       else if (w.known) {
         const soon = usedRenews(w);
         st = soon && soon <= n ? quota(w, "{n} used at {time}; it has renewed since", "{n} left at {time}; it has renewed since", { time: clock(a.at) })
@@ -5828,8 +5838,7 @@ function routingPage(part) {
         // read what it has left: that is said, not "not known" (X)
         const card = day ? [] : winsOf(w);
         if (card.length) { st = card[0]; carded = true; }
-        else if (!day && (readError = cardError(w))) st = t("Allowance unavailable — hover for why");
-        else st = t("what's left not known yet");
+        else st = accountCardStatus(readError = day ? "" : cardError(w));
       } else st = "";
       const tally = el("div", "tally");
       // refused for its sign-in, and not answered since: it is to be signed
